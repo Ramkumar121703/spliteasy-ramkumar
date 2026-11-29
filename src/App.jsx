@@ -1,158 +1,155 @@
 import { useState, useEffect } from "react";
-
 const API = "https://spliteasy-ramkumar.onrender.com/api";
+const authHeader = () => ({ "Content-Type": "application/json", Authorization: "Bearer " + localStorage.getItem("token") });
 
 function App() {
+  const [user, setUser] = useState(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [isLogin, setIsLogin] = useState(true);
+  const [groups, setGroups] = useState([]);
+  const [selectedGroup, setSelectedGroup] = useState(null);
+  const [groupName, setGroupName] = useState("");
+  const [memberInput, setMemberInput] = useState("");
   const [members, setMembers] = useState([]);
-  const [newMember, setNewMember] = useState("");
   const [expenses, setExpenses] = useState([]);
   const [desc, setDesc] = useState("");
   const [amount, setAmount] = useState("");
   const [paidBy, setPaidBy] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [editId, setEditId] = useState(null);
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const p = await fetch(`${API}/people`).then(r => r.json());
-      setMembers(p);
-      if (p.length > 0 && !paidBy) setPaidBy(p[0].name);
-      const e = await fetch(`${API}/expenses`).then(r => r.json());
-      setExpenses(e);
-      setError("");
-    } catch (err) {
-      setError("Server se connect nahi ho raha. Thodi der baad try karo.");
-    }
-    setLoading(false);
+  const loadGroups = async () => {
+    const res = await fetch(`${API}/groups`, { headers: authHeader() });
+    if (res.ok) setGroups(await res.json());
+  };
+  const loadExpenses = async (gid) => {
+    const res = await fetch(`${API}/groups/${gid}/expenses`, { headers: authHeader() });
+    if (res.ok) setExpenses(await res.json());
   };
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => {
+    if (localStorage.getItem("token")) {
+      fetch(`${API}/auth/me`, { headers: authHeader() }).then(async r => {
+        if (r.ok) { setUser(await r.json()); loadGroups(); } else localStorage.removeItem("token");
+      });
+    }
+  }, []);
 
-  const addMember = async () => {
-    if (newMember.trim() === "") return;
-    const res = await fetch(`${API}/people`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newMember.trim() })
-    });
+  const doAuth = async () => {
+    const url = isLogin ? `${API}/auth/login` : `${API}/auth/register`;
+    const body = isLogin ? { email, password } : { name, email, password };
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) return alert(data.message);
-    setNewMember(""); loadData();
+    localStorage.setItem("token", data.token);
+    setUser(data.user); loadGroups();
   };
 
-  const deleteMember = async (id) => {
-    if (!window.confirm("Is member aur uske kharche delete kar du?")) return;
-    await fetch(`${API}/people/${id}`, { method: "DELETE" });
-    loadData();
+  const createGroup = async () => {
+    if (!groupName || members.length < 2) return alert("Group naam + 2 se 6 members chahiye");
+    const res = await fetch(`${API}/groups`, { method: "POST", headers: authHeader(), body: JSON.stringify({ name: groupName, members }) });
+    const data = await res.json();
+    if (!res.ok) return alert(data.message);
+    setGroupName(""); setMembers([]); loadGroups();
   };
+
+  const openGroup = (g) => { setSelectedGroup(g); setPaidBy(g.members[0]); loadExpenses(g._id); };
 
   const addExpense = async () => {
-    if (!desc || !amount) return alert("Description aur Amount bharo");
-    const url = editId ? `${API}/expenses/${editId}` : `${API}/expenses`;
-    const res = await fetch(url, {
-      method: editId ? "PUT" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ description: desc, amount: Number(amount), paidBy })
-    });
+    const url = editId ? `${API}/groups/${selectedGroup._id}/expenses/${editId}` : `${API}/groups/${selectedGroup._id}/expenses`;
+    const res = await fetch(url, { method: editId ? "PUT" : "POST", headers: authHeader(), body: JSON.stringify({ description: desc, amount: Number(amount), paidBy }) });
     const data = await res.json();
     if (!res.ok) return alert(data.message);
-    setDesc(""); setAmount(""); setEditId(null); loadData();
+    setDesc(""); setAmount(""); setEditId(null); loadExpenses(selectedGroup._id);
   };
 
-  const startEdit = (e) => {
-    setEditId(e._id);
-    setDesc(e.description || e.title);
-    setAmount(e.amount);
-    setPaidBy(e.paidBy);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  if (!user) return (
+    <div style={{ minHeight: "100vh", background: "linear-gradient(135deg,#667eea,#764ba2)", display: "flex", alignItems: "center", justifyContent: "center", padding: 15, fontFamily: "sans-serif" }}>
+      <div style={{ background: "white", borderRadius: 20, padding: 25, width: "100%", maxWidth: 400 }}>
+        <h1 style={{ textAlign: "center" }}>💸 SplitEasy</h1>
+        <p style={{ textAlign: "center", color: "#666" }}>{isLogin ? "Login karo" : "Naya account banao"}</p>
+        {!isLogin && <input value={name} onChange={e => setName(e.target.value)} placeholder="Naam" style={{ width: "100%", padding: 12, marginBottom: 10, borderRadius: 12, border: "2px solid #eee", boxSizing: "border-box" }} />}
+        <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Email" style={{ width: "100%", padding: 12, marginBottom: 10, borderRadius: 12, border: "2px solid #eee", boxSizing: "border-box" }} />
+        <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Password" style={{ width: "100%", padding: 12, marginBottom: 12, borderRadius: 12, border: "2px solid #eee", boxSizing: "border-box" }} />
+        <button onClick={doAuth} style={{ width: "100%", padding: 14, background: "#111", color: "white", border: "none", borderRadius: 12, fontWeight: 800 }}>{isLogin ? "Login" : "Register"}</button>
+        <p onClick={() => setIsLogin(!isLogin)} style={{ textAlign: "center", color: "#7c3aed", cursor: "pointer", fontWeight: 700 }}>{isLogin ? "Account nahi hai? Register karo" : "Pehle se account hai? Login karo"}</p>
+      </div>
+    </div>
+  );
 
-  const deleteExpense = async (id) => {
-    await fetch(`${API}/expenses/${id}`, { method: "DELETE" });
-    loadData();
-  };
+  if (!selectedGroup) return (
+    <div style={{ minHeight: "100vh", background: "linear-gradient(135deg,#667eea,#764ba2)", padding: 20, fontFamily: "sans-serif" }}>
+      <div style={{ maxWidth: 620, margin: "auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", color: "white", alignItems: "center" }}><h2>Hi, {user.name} 👋</h2><button onClick={() => { localStorage.removeItem("token"); setUser(null); }} style={{ padding: "8px 14px", borderRadius: 10, border: "none", cursor: "pointer" }}>Logout</button></div>
+        <div style={{ background: "white", borderRadius: 20, padding: 20, marginBottom: 20 }}>
+          <h3>➕ Naya Group</h3>
+          <input value={groupName} onChange={e => setGroupName(e.target.value)} placeholder="Group naam - Goa Trip" style={{ width: "100%", padding: 12, borderRadius: 12, border: "2px solid #eee", marginBottom: 10, boxSizing: "border-box" }} />
+          <div style={{ display: "flex", gap: 10 }}>
+            <input value={memberInput} onChange={e => setMemberInput(e.target.value)} placeholder="Member naam" style={{ flex: 1, padding: 12, borderRadius: 12, border: "2px solid #eee" }} />
+            <button onClick={() => { if (memberInput.trim() && members.length < 6) { setMembers([...members, memberInput.trim()]); setMemberInput(""); } }} style={{ padding: "12px 16px", background: "#111", color: "white", border: "none", borderRadius: 12 }}>+ Add</button>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>{members.map((m, i) => <span key={i} style={{ background: "#ede9fe", padding: "6px 12px", borderRadius: 20 }}>{m} <b onClick={() => setMembers(members.filter((_, x) => x !== i))} style={{ cursor: "pointer", color: "red" }}>✕</b></span>)}</div>
+          <p style={{ fontSize: 13, color: "#888" }}>{members.length}/6 members - kam se kam 2 chahiye</p>
+          <button onClick={createGroup} style={{ width: "100%", padding: 14, background: "linear-gradient(90deg,#16a34a,#22c55e)", color: "white", border: "none", borderRadius: 12, fontWeight: 800 }}>Group Banao</button>
+        </div>
+        <div style={{ background: "white", borderRadius: 20, padding: 20 }}>
+          <h3>📁 Mere Groups ({groups.length})</h3>
+          {groups.length === 0 && <p style={{ color: "#999" }}>Koi group nahi hai, upar se banao 👆</p>}
+          {groups.map(g => (
+            <div key={g._id} onClick={() => openGroup(g)} style={{ padding: 14, background: "#f9fafb", borderRadius: 12, marginBottom: 8, cursor: "pointer", display: "flex", justifyContent: "space-between" }}>
+              <div><b>{g.name}</b><div style={{ fontSize: 13, color: "#888" }}>{g.members.join(", ")}</div></div>
+              <button onClick={async (e) => { e.stopPropagation(); if (window.confirm("Group delete karu?")) { await fetch(`${API}/groups/${g._id}`, { method: "DELETE", headers: authHeader() }); loadGroups(); } }} style={{ border: "none", background: "#fee2e2", color: "red", padding: "6px 10px", borderRadius: 8, cursor: "pointer" }}>🗑️</button>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 
-  const total = expenses.reduce((sum, e) => sum + e.amount, 0);
-  const perPerson = members.length > 0 ? total / members.length : 0;
-  const balances = members.map((m) => {
-    const paid = expenses.filter((e) => e.paidBy === m.name).reduce((sum, e) => sum + e.amount, 0);
-    return { name: m.name, id: m._id, paid, balance: paid - perPerson };
+  const total = expenses.reduce((s, e) => s + e.amount, 0);
+  const perPerson = selectedGroup.members.length ? total / selectedGroup.members.length : 0;
+  const balances = selectedGroup.members.map(m => {
+    const paid = expenses.filter(e => e.paidBy === m).reduce((s, e) => s + e.amount, 0);
+    return { name: m, paid, balance: paid - perPerson };
   });
 
-  if (loading) return <div style={{ textAlign: "center", padding: "50px", fontFamily: "sans-serif" }}><h2>Loading... ⏳</h2><p>Server se data aa raha hai</p></div>;
-  if (error) return <div style={{ textAlign: "center", padding: "50px", fontFamily: "sans-serif" }}><h2>😢 {error}</h2><button onClick={loadData} style={{ padding: "10px 20px", borderRadius: "10px", background: "#111", color: "white", border: "none", cursor: "pointer" }}>Dobara Try Karo</button></div>;
-
   return (
-    <div style={{ minHeight: "100vh", background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)", padding: "20px 15px 40px", fontFamily: "'Segoe UI', sans-serif" }}>
-      <div style={{ maxWidth: "620px", margin: "auto" }}>
-        <div style={{ textAlign: "center", color: "white", marginBottom: "25px" }}>
-          <div style={{ fontSize: "50px" }}>💸</div>
-          <h1 style={{ fontSize: "36px", margin: "5px 0", fontWeight: "800", letterSpacing: "-1px" }}>SplitEasy</h1>
-          <p style={{ opacity: 0.9, margin: 0, fontSize: "15px" }}>Dosto ke saath hisab, ab bina jhanjhat ke ✨</p>
+    <div style={{ minHeight: "100vh", background: "linear-gradient(135deg,#667eea,#764ba2)", padding: 20, fontFamily: "sans-serif" }}>
+      <div style={{ maxWidth: 620, margin: "auto" }}>
+        <button onClick={() => setSelectedGroup(null)} style={{ background: "white", border: "none", padding: "8px 14px", borderRadius: 10, cursor: "pointer", marginBottom: 12 }}>⬅ Back to Groups</button>
+        <div style={{ background: "white", borderRadius: 20, padding: 20, display: "flex", justifyContent: "space-between", marginBottom: 20 }}>
+          <div><p style={{ margin: 0, color: "#888", fontSize: 13 }}>GROUP</p><h2 style={{ margin: "5px 0 0" }}>{selectedGroup.name}</h2><p style={{ margin: 0, fontSize: 13, color: "#888" }}>{selectedGroup.members.join(", ")}</p></div>
+          <div style={{ textAlign: "right" }}><p style={{ margin: 0, color: "#888", fontSize: 13 }}>TOTAL</p><h2 style={{ margin: "5px 0 0" }}>₹{total}</h2><p style={{ margin: 0, fontSize: 13 }}>Per Person: ₹{perPerson.toFixed(0)}</p></div>
         </div>
-
-        <div style={{ background: "white", borderRadius: "20px", padding: "20px", display: "flex", justifyContent: "space-between", boxShadow: "0 10px 30px rgba(0,0,0,0.15)", marginBottom: "20px" }}>
-          <div><p style={{ margin: 0, color: "#888", fontSize: "13px" }}>TOTAL SPENT</p><h2 style={{ margin: "5px 0 0", fontSize: "28px" }}>₹{total}</h2></div>
-          <div style={{ textAlign: "center" }}><p style={{ margin: 0, color: "#888", fontSize: "13px" }}>MEMBERS</p><h2 style={{ margin: "5px 0 0", fontSize: "28px" }}>{members.length}</h2></div>
-          <div style={{ textAlign: "right" }}><p style={{ margin: 0, color: "#888", fontSize: "13px" }}>PER PERSON</p><h2 style={{ margin: "5px 0 0", fontSize: "28px", color: "#7c3aed" }}>₹{perPerson.toFixed(0)}</h2></div>
-        </div>
-
-        <div style={{ background: "white", borderRadius: "20px", padding: "20px", boxShadow: "0 10px 30px rgba(0,0,0,0.1)", marginBottom: "20px" }}>
-          <h3 style={{ margin: "0 0 15px" }}>👥 Group Members</h3>
-          <div style={{ display: "flex", gap: "10px" }}>
-            <input value={newMember} onChange={(e) => setNewMember(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addMember()} placeholder="Naam likho - Aman" style={{ flex: 1, padding: "12px", borderRadius: "12px", border: "2px solid #eee", outline: "none", fontSize: "15px" }} />
-            <button onClick={addMember} style={{ padding: "12px 20px", background: "#111", color: "white", border: "none", borderRadius: "12px", fontWeight: "700", cursor: "pointer" }}>+ Add</button>
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "15px" }}>
-            {members.length === 0 && <p style={{ color: "#999", margin: 0 }}>Koi member nahi hai, pehle add karo 👆</p>}
-            {members.map((m, i) => (
-              <span key={m._id} style={{ background: i % 2 === 0 ? "#ede9fe" : "#dcfce7", padding: "8px 12px", borderRadius: "20px", fontWeight: "600", fontSize: "14px" }}>
-                {m.name} <button onClick={() => deleteMember(m._id)} style={{ border: "none", background: "none", cursor: "pointer", color: "#ef4444", fontWeight: "bold" }}>✕</button>
-              </span>
-            ))}
-          </div>
-        </div>
-
-        <div style={{ background: "white", borderRadius: "20px", padding: "20px", boxShadow: "0 10px 30px rgba(0,0,0,0.1)", marginBottom: "20px" }}>
-          <h3 style={{ margin: "0 0 15px" }}>🧾 {editId ? "Kharcha Edit Karo" : "Naya Kharcha"}</h3>
-          <input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Kya kharcha? Dinner, Petrol..." style={{ width: "100%", padding: "12px", borderRadius: "12px", border: "2px solid #eee", outline: "none", marginBottom: "10px", boxSizing: "border-box", fontSize: "15px" }} />
-          <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount - ₹900" style={{ width: "100%", padding: "12px", borderRadius: "12px", border: "2px solid #eee", outline: "none", marginBottom: "10px", boxSizing: "border-box", fontSize: "15px" }} />
-          <select value={paidBy} onChange={(e) => setPaidBy(e.target.value)} style={{ width: "100%", padding: "12px", borderRadius: "12px", border: "2px solid #eee", outline: "none", marginBottom: "12px", boxSizing: "border-box", fontSize: "15px", background: "white" }}>
-            {members.map((m) => <option key={m._id} value={m.name}>{m.name} ne diya 💰</option>)}
+        <div style={{ background: "white", borderRadius: 20, padding: 20, marginBottom: 20 }}>
+          <h3>🧾 {editId ? "Edit Kharcha" : "Naya Kharcha"}</h3>
+          <input value={desc} onChange={e => setDesc(e.target.value)} placeholder="Kya kharcha? Dinner..." style={{ width: "100%", padding: 12, borderRadius: 12, border: "2px solid #eee", marginBottom: 10, boxSizing: "border-box" }} />
+          <input type="number" value={amount} onChange={e => setAmount(e.target.value)} placeholder="Amount" style={{ width: "100%", padding: 12, borderRadius: 12, border: "2px solid #eee", marginBottom: 10, boxSizing: "border-box" }} />
+          <select value={paidBy} onChange={e => setPaidBy(e.target.value)} style={{ width: "100%", padding: 12, borderRadius: 12, border: "2px solid #eee", marginBottom: 12, boxSizing: "border-box" }}>
+            {selectedGroup.members.map(m => <option key={m} value={m}>{m} ne diya</option>)}
           </select>
-          <button onClick={addExpense} style={{ width: "100%", padding: "14px", background: editId ? "#7c3aed" : "linear-gradient(90deg, #16a34a, #22c55e)", color: "white", border: "none", borderRadius: "12px", fontWeight: "800", fontSize: "16px", cursor: "pointer" }}>{editId ? "Update Karo" : "+ Expense Add Karo"}</button>
-          {editId && <button onClick={() => { setEditId(null); setDesc(""); setAmount(""); }} style={{ width: "100%", padding: "10px", marginTop: "8px", background: "#eee", border: "none", borderRadius: "12px", cursor: "pointer" }}>Cancel Edit</button>}
+          <button onClick={addExpense} style={{ width: "100%", padding: 14, background: "#16a34a", color: "white", border: "none", borderRadius: 12, fontWeight: 800 }}>{editId ? "Update Karo" : "+ Expense Add Karo"}</button>
+          {editId && <button onClick={() => { setEditId(null); setDesc(""); setAmount(""); }} style={{ width: "100%", padding: 10, marginTop: 8, background: "#eee", border: "none", borderRadius: 12 }}>Cancel</button>}
         </div>
-
-        <div style={{ background: "white", borderRadius: "20px", padding: "20px", boxShadow: "0 10px 30px rgba(0,0,0,0.1)", marginBottom: "20px" }}>
-          <h3 style={{ margin: "0 0 15px" }}>📋 Saare Kharcha ({expenses.length})</h3>
-          {expenses.length === 0 && <p style={{ color: "#999", margin: 0 }}>Abhi koi kharcha nahi hai.</p>}
-          {expenses.map((e) => (
-            <div key={e._id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px", background: "#f9fafb", borderRadius: "12px", marginBottom: "8px" }}>
-              <div><b style={{ fontSize: "15px" }}>{e.description || e.title}</b><div style={{ fontSize: "13px", color: "#888" }}>{e.paidBy} ne diya • {e.date ? new Date(e.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Aaj'}</div></div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}><b>₹{e.amount}</b>
-                <button onClick={() => startEdit(e)} style={{ border: "none", background: "#dbeafe", color: "#2563eb", padding: "6px 10px", borderRadius: "8px", cursor: "pointer" }}>✏️</button>
-                <button onClick={() => deleteExpense(e._id)} style={{ border: "none", background: "#fee2e2", color: "#ef4444", padding: "6px 10px", borderRadius: "8px", cursor: "pointer" }}>🗑️</button>
-              </div>
+        <div style={{ background: "white", borderRadius: 20, padding: 20, marginBottom: 20 }}>
+          <h3>📋 Kharcha ({expenses.length})</h3>
+          {expenses.map(e => (
+            <div key={e._id} style={{ display: "flex", justifyContent: "space-between", padding: 12, background: "#f9fafb", borderRadius: 12, marginBottom: 8 }}>
+              <div><b>{e.description}</b><div style={{ fontSize: 13, color: "#888" }}>{e.paidBy} ne diya</div></div>
+              <div><b>₹{e.amount}</b> <button onClick={() => { setEditId(e._id); setDesc(e.description); setAmount(e.amount); setPaidBy(e.paidBy); }} style={{ border: "none", background: "#dbeafe", padding: "6px 10px", borderRadius: 8 }}>✏️</button> <button onClick={async () => { await fetch(`${API}/groups/${selectedGroup._id}/expenses/${e._id}`, { method: "DELETE", headers: authHeader() }); loadExpenses(selectedGroup._id); }} style={{ border: "none", background: "#fee2e2", padding: "6px 10px", borderRadius: 8 }}>🗑️</button></div>
             </div>
           ))}
         </div>
-
-        <div style={{ background: "white", borderRadius: "20px", padding: "20px", boxShadow: "0 10px 30px rgba(0,0,0,0.1)" }}>
-          <h3 style={{ margin: "0 0 15px" }}>⚖️ Kisko Kitna Dena / Lena Hai?</h3>
-          {balances.map((b) => (
-            <div key={b.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px", borderRadius: "12px", marginBottom: "8px", background: b.balance >= 0 ? "#f0fdf4" : "#fef2f2", border: `1px solid ${b.balance >= 0 ? "#bbf7d0" : "#fecaca"}` }}>
-              <div><b>{b.name}</b><div style={{ fontSize: "13px", color: "#666" }}>Diya: ₹{b.paid}</div></div>
-              <span style={{ color: b.balance >= 0 ? "#16a34a" : "#dc2626", fontWeight: "800", fontSize: "14px" }}>
-                {b.balance === 0 ? `Barabar Hai ✅` : b.balance > 0 ? `+ ₹${b.balance.toFixed(0)} Milega 🤑` : `- ₹${Math.abs(b.balance).toFixed(0)} Dena hai 😅`}
-              </span>
+        <div style={{ background: "white", borderRadius: 20, padding: 20 }}>
+          <h3>⚖️ Hisab</h3>
+          {balances.map(b => (
+            <div key={b.name} style={{ display: "flex", justifyContent: "space-between", padding: 12, background: b.balance >= 0 ? "#f0fdf4" : "#fef2f2", borderRadius: 12, marginBottom: 8 }}>
+              <b>{b.name} <span style={{ fontWeight: 400, fontSize: 13 }}>Diya: ₹{b.paid}</span></b>
+              <span style={{ color: b.balance >= 0 ? "#16a34a" : "#dc2626", fontWeight: 800 }}>{b.balance === 0 ? "Barabar ✅" : b.balance > 0 ? `+ ₹${b.balance.toFixed(0)} Milega` : `- ₹${Math.abs(b.balance).toFixed(0)} Dena hai`}</span>
             </div>
           ))}
         </div>
-
-        <p style={{ textAlign: "center", color: "white", opacity: 0.8, marginTop: "20px", fontSize: "13px" }}>Made with ❤️ by Ram - SplitEasy</p>
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 require('dotenv').config();
 
 const app = express();
@@ -11,104 +13,107 @@ mongoose.connect(process.env.MONGO_URI)
   .then(() => console.log('MongoDB Connected'))
   .catch(err => console.log(err));
 
-const Person = mongoose.model('Person', new mongoose.Schema({ name: String }));
+const User = mongoose.model('User', new mongoose.Schema({
+  name: String,
+  email: { type: String, unique: true },
+  password: String
+}));
+
+const Group = mongoose.model('Group', new mongoose.Schema({
+  name: String,
+  members: [String],
+  owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+}, { timestamps: true }));
+
 const Expense = mongoose.model('Expense', new mongoose.Schema({
+  group: { type: mongoose.Schema.Types.ObjectId, ref: 'Group' },
   description: String,
   amount: Number,
   paidBy: String,
   date: { type: Date, default: Date.now }
 }));
 
-// PEOPLE
-app.get('/api/people', async (req, res) => res.json(await Person.find()));
+const auth = (req, res, next) => {
+  const token = req.headers.authorization?.split(" ")[1];
+  if (!token) return res.status(401).json({ message: "Login karo pehle" });
+  try { req.user = jwt.verify(token, process.env.JWT_SECRET); next(); }
+  catch { return res.status(401).json({ message: "Token kharab hai" }); }
+};
 
-app.post('/api/people', async (req, res) => {
-  if (!req.body.name || !req.body.name.trim()) return res.status(400).json({ message: 'Name chahiye' });
-  const exists = await Person.findOne({ name: req.body.name.trim() });
-  if (exists) return res.status(400).json({ message: 'Ye person pehle se hai' });
-  const p = await new Person({ name: req.body.name.trim() }).save();
-  res.status(201).json(p);
+app.post('/api/auth/register', async (req, res) => {
+  const { name, email, password } = req.body;
+  if (!name || !email || !password) return res.status(400).json({ message: "Sab bharo" });
+  if (await User.findOne({ email })) return res.status(400).json({ message: "Email pehle se hai" });
+  const hashed = await bcrypt.hash(password, 10);
+  const user = await new User({ name, email, password: hashed }).save();
+  const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "7d" });
+  res.json({ token, user: { name: user.name, email: user.email } });
 });
 
-// YE WALA MISSING THA - AB ADD KAR DIYA
-app.put('/api/people/:id', async (req, res) => {
-  if (!req.body.name || !req.body.name.trim()) return res.status(400).json({ message: 'Name chahiye' });
-  const newName = req.body.name.trim();
-
-  const person = await Person.findById(req.params.id);
-  if (!person) return res.status(404).json({ message: 'Person nahi mila' });
-
-  const exists = await Person.findOne({ name: newName });
-  if (exists && exists._id.toString() !== req.params.id) {
-    return res.status(400).json({ message: 'Ye person pehle se hai' });
-  }
-
-  const oldName = person.name;
-  person.name = newName;
-  await person.save();
-
-  // Naam badla to uske expenses me bhi naam badal do, warna hisab bigad jayega
-  if (oldName !== newName) {
-    await Expense.updateMany({ paidBy: oldName }, { paidBy: newName });
-  }
-
-  res.json(person);
+app.post('/api/auth/login', async (req, res) => {
+  const { email, password } = req.body;
+  const user = await User.findOne({ email });
+  if (!user || !(await bcrypt.compare(password, user.password))) return res.status(400).json({ message: "Email ya password galat" });
+  const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "7d" });
+  res.json({ token, user: { name: user.name, email: user.email } });
 });
 
-app.delete('/api/people/:id', async (req, res) => {
-  const person = await Person.findById(req.params.id);
-  if (!person) return res.status(404).json({ message: 'Person nahi mila' });
-  await Expense.deleteMany({ paidBy: person.name });
-  await Person.findByIdAndDelete(req.params.id);
+app.get('/api/auth/me', auth, async (req, res) => {
+  res.json(await User.findById(req.user.id).select("-password"));
+});
+
+app.get('/api/groups', auth, async (req, res) => {
+  res.json(await Group.find({ owner: req.user.id }).sort({ createdAt: -1 }));
+});
+
+app.post('/api/groups', auth, async (req, res) => {
+  const { name, members } = req.body;
+  if (!name || !name.trim()) return res.status(400).json({ message: "Group naam chahiye" });
+  if (!members || members.length < 2 || members.length > 6) return res.status(400).json({ message: "Group me 2 se 6 members chahiye" });
+  const g = await new Group({ name: name.trim(), members, owner: req.user.id }).save();
+  res.status(201).json(g);
+});
+
+app.delete('/api/groups/:id', auth, async (req, res) => {
+  const g = await Group.findOne({ _id: req.params.id, owner: req.user.id });
+  if (!g) return res.status(404).json({ message: "Group nahi mila" });
+  await Expense.deleteMany({ group: g._id });
+  await g.deleteOne();
   res.json({ ok: true });
 });
 
-// EXPENSES
-app.get('/api/expenses', async (req, res) => res.json(await Expense.find().sort({ date: -1 })));
+app.get('/api/groups/:id/expenses', auth, async (req, res) => {
+  const g = await Group.findOne({ _id: req.params.id, owner: req.user.id });
+  if (!g) return res.status(404).json({ message: "Group nahi mila" });
+  res.json(await Expense.find({ group: g._id }).sort({ date: -1 }));
+});
 
-app.post('/api/expenses', async (req, res) => {
-  let { description, amount, paidBy } = req.body;
-  if (!description || !description.trim()) return res.status(400).json({ message: 'Description chahiye' });
-  if (!amount || amount <= 0) return res.status(400).json({ message: 'Amount 0 se bada hona chahiye' });
-  if (!paidBy) return res.status(400).json({ message: 'Aisa person nahi hai' });
-  const person = await Person.findOne({ name: { $regex: new RegExp(`^${paidBy.trim()}$`, "i") } });
-  if (!person) return res.status(400).json({ message: 'Aisa person nahi hai' });
-  paidBy = person.name;
-  const e = await new Expense({ description: description.trim(), amount, paidBy }).save();
+app.post('/api/groups/:id/expenses', auth, async (req, res) => {
+  const g = await Group.findOne({ _id: req.params.id, owner: req.user.id });
+  if (!g) return res.status(404).json({ message: "Group nahi mila" });
+  const { description, amount, paidBy } = req.body;
+  if (!description || !description.trim()) return res.status(400).json({ message: "Description chahiye" });
+  if (!amount || amount <= 0) return res.status(400).json({ message: "Amount 0 se bada hona chahiye" });
+  if (!g.members.includes(paidBy)) return res.status(400).json({ message: "PaidBy group member hona chahiye" });
+  const e = await new Expense({ group: g._id, description: description.trim(), amount, paidBy }).save();
   res.status(201).json(e);
 });
 
-app.put('/api/expenses/:id', async (req, res) => {
-  let { description, amount, paidBy } = req.body;
-  if (description !== undefined && !description.trim()) return res.status(400).json({ message: 'Description chahiye' });
-  if (amount !== undefined && amount <= 0) return res.status(400).json({ message: 'Amount 0 se bada hona chahiye' });
-  if (paidBy) {
-    const person = await Person.findOne({ name: { $regex: new RegExp(`^${paidBy.trim()}$`, "i") } });
-    if (!person) return res.status(400).json({ message: 'Aisa person nahi hai' });
-    req.body.paidBy = person.name;
-  }
-  const updated = await Expense.findByIdAndUpdate(req.params.id, req.body, { new: true });
-  if (!updated) return res.status(404).json({ message: 'Expense nahi mila' });
+app.put('/api/groups/:id/expenses/:expenseId', auth, async (req, res) => {
+  const g = await Group.findOne({ _id: req.params.id, owner: req.user.id });
+  if (!g) return res.status(404).json({ message: "Group nahi mila" });
+  if (req.body.amount !== undefined && req.body.amount <= 0) return res.status(400).json({ message: "Amount 0 se bada hona chahiye" });
+  if (req.body.paidBy && !g.members.includes(req.body.paidBy)) return res.status(400).json({ message: "PaidBy group member hona chahiye" });
+  const updated = await Expense.findOneAndUpdate({ _id: req.params.expenseId, group: g._id }, req.body, { new: true });
+  if (!updated) return res.status(404).json({ message: "Expense nahi mila" });
   res.json(updated);
 });
 
-app.delete('/api/expenses/:id', async (req, res) => {
-  const deleted = await Expense.findByIdAndDelete(req.params.id);
-  if (!deleted) return res.status(404).json({ message: 'Expense nahi mila' });
+app.delete('/api/groups/:id/expenses/:expenseId', auth, async (req, res) => {
+  const g = await Group.findOne({ _id: req.params.id, owner: req.user.id });
+  if (!g) return res.status(404).json({ message: "Group nahi mila" });
+  await Expense.findOneAndDelete({ _id: req.params.expenseId, group: g._id });
   res.json({ ok: true });
-});
-
-// BALANCES - Hisab
-app.get('/api/balances', async (req, res) => {
-  const people = await Person.find();
-  const expenses = await Expense.find();
-  const total = expenses.reduce((sum, e) => sum + e.amount, 0);
-  const share = people.length ? total / people.length : 0;
-  const result = people.map(p => {
-    const paid = expenses.filter(e => e.paidBy === p.name).reduce((sum, e) => sum + e.amount, 0);
-    return { name: p.name, paid: paid, share: share, balance: paid - share };
-  });
-  res.json({ total, share, balances: result });
 });
 
 app.listen(process.env.PORT || 5000, () => console.log('Server running on ' + (process.env.PORT || 5000)));

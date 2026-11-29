@@ -19,19 +19,31 @@ function App() {
   const [paidBy, setPaidBy] = useState("");
   const [editId, setEditId] = useState(null);
 
+  // PDF: 401 pe auto logout
+  const logout = () => {
+    localStorage.removeItem("token");
+    setUser(null);
+    setSelectedGroup(null);
+    setGroups([]);
+    setExpenses([]);
+  };
+
   const loadGroups = async () => {
     const res = await fetch(`${API}/groups`, { headers: authHeader() });
+    if (res.status === 401) return logout();
     if (res.ok) setGroups(await res.json());
   };
   const loadExpenses = async (gid) => {
     const res = await fetch(`${API}/groups/${gid}/expenses`, { headers: authHeader() });
+    if (res.status === 401) return logout();
     if (res.ok) setExpenses(await res.json());
   };
 
   useEffect(() => {
     if (localStorage.getItem("token")) {
       fetch(`${API}/auth/me`, { headers: authHeader() }).then(async r => {
-        if (r.ok) { setUser(await r.json()); loadGroups(); } else localStorage.removeItem("token");
+        if (r.ok) { setUser(await r.json()); loadGroups(); }
+        else { localStorage.removeItem("token"); setUser(null); }
       });
     }
   }, []);
@@ -49,6 +61,7 @@ function App() {
   const createGroup = async () => {
     if (!groupName || members.length < 2) return alert("Group naam + 2 se 6 members chahiye");
     const res = await fetch(`${API}/groups`, { method: "POST", headers: authHeader(), body: JSON.stringify({ name: groupName, members }) });
+    if (res.status === 401) return logout();
     const data = await res.json();
     if (!res.ok) return alert(data.message);
     setGroupName(""); setMembers([]); loadGroups();
@@ -59,6 +72,7 @@ function App() {
   const addExpense = async () => {
     const url = editId ? `${API}/groups/${selectedGroup._id}/expenses/${editId}` : `${API}/groups/${selectedGroup._id}/expenses`;
     const res = await fetch(url, { method: editId ? "PUT" : "POST", headers: authHeader(), body: JSON.stringify({ description: desc, amount: Number(amount), paidBy }) });
+    if (res.status === 401) return logout();
     const data = await res.json();
     if (!res.ok) return alert(data.message);
     setDesc(""); setAmount(""); setEditId(null); loadExpenses(selectedGroup._id);
@@ -81,7 +95,7 @@ function App() {
   if (!selectedGroup) return (
     <div style={{ minHeight: "100vh", background: "linear-gradient(135deg,#667eea,#764ba2)", padding: 20, fontFamily: "sans-serif" }}>
       <div style={{ maxWidth: 620, margin: "auto" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", color: "white", alignItems: "center" }}><h2>Hi, {user.name} 👋</h2><button onClick={() => { localStorage.removeItem("token"); setUser(null); }} style={{ padding: "8px 14px", borderRadius: 10, border: "none", cursor: "pointer" }}>Logout</button></div>
+        <div style={{ display: "flex", justifyContent: "space-between", color: "white", alignItems: "center" }}><h2>Hi, {user.name} 👋</h2><button onClick={logout} style={{ padding: "8px 14px", borderRadius: 10, border: "none", cursor: "pointer" }}>Logout</button></div>
         <div style={{ background: "white", borderRadius: 20, padding: 20, marginBottom: 20 }}>
           <h3>➕ Naya Group</h3>
           <input value={groupName} onChange={e => setGroupName(e.target.value)} placeholder="Group naam - Goa Trip" style={{ width: "100%", padding: 12, borderRadius: 12, border: "2px solid #eee", marginBottom: 10, boxSizing: "border-box" }} />
@@ -99,7 +113,7 @@ function App() {
           {groups.map(g => (
             <div key={g._id} onClick={() => openGroup(g)} style={{ padding: 14, background: "#f9fafb", borderRadius: 12, marginBottom: 8, cursor: "pointer", display: "flex", justifyContent: "space-between" }}>
               <div><b>{g.name}</b><div style={{ fontSize: 13, color: "#888" }}>{g.members.join(", ")}</div></div>
-              <button onClick={async (e) => { e.stopPropagation(); if (window.confirm("Group delete karu?")) { await fetch(`${API}/groups/${g._id}`, { method: "DELETE", headers: authHeader() }); loadGroups(); } }} style={{ border: "none", background: "#fee2e2", color: "red", padding: "6px 10px", borderRadius: 8, cursor: "pointer" }}>🗑️</button>
+              <button onClick={async (e) => { e.stopPropagation(); if (window.confirm("Group delete karu?")) { const r = await fetch(`${API}/groups/${g._id}`, { method: "DELETE", headers: authHeader() }); if (r.status === 401) return logout(); loadGroups(); } }} style={{ border: "none", background: "#fee2e2", color: "red", padding: "6px 10px", borderRadius: 8, cursor: "pointer" }}>🗑️</button>
             </div>
           ))}
         </div>
@@ -117,7 +131,10 @@ function App() {
   return (
     <div style={{ minHeight: "100vh", background: "linear-gradient(135deg,#667eea,#764ba2)", padding: 20, fontFamily: "sans-serif" }}>
       <div style={{ maxWidth: 620, margin: "auto" }}>
-        <button onClick={() => setSelectedGroup(null)} style={{ background: "white", border: "none", padding: "8px 14px", borderRadius: 10, cursor: "pointer", marginBottom: 12 }}>⬅ Back to Groups</button>
+        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>
+          <button onClick={() => setSelectedGroup(null)} style={{ background: "white", border: "none", padding: "8px 14px", borderRadius: 10, cursor: "pointer" }}>⬅ Back to Groups</button>
+          <button onClick={logout} style={{ background: "white", border: "none", padding: "8px 14px", borderRadius: 10, cursor: "pointer" }}>Logout</button>
+        </div>
         <div style={{ background: "white", borderRadius: 20, padding: 20, display: "flex", justifyContent: "space-between", marginBottom: 20 }}>
           <div><p style={{ margin: 0, color: "#888", fontSize: 13 }}>GROUP</p><h2 style={{ margin: "5px 0 0" }}>{selectedGroup.name}</h2><p style={{ margin: 0, fontSize: 13, color: "#888" }}>{selectedGroup.members.join(", ")}</p></div>
           <div style={{ textAlign: "right" }}><p style={{ margin: 0, color: "#888", fontSize: 13 }}>TOTAL</p><h2 style={{ margin: "5px 0 0" }}>₹{total}</h2><p style={{ margin: 0, fontSize: 13 }}>Per Person: ₹{perPerson.toFixed(0)}</p></div>
@@ -137,7 +154,7 @@ function App() {
           {expenses.map(e => (
             <div key={e._id} style={{ display: "flex", justifyContent: "space-between", padding: 12, background: "#f9fafb", borderRadius: 12, marginBottom: 8 }}>
               <div><b>{e.description}</b><div style={{ fontSize: 13, color: "#888" }}>{e.paidBy} ne diya</div></div>
-              <div><b>₹{e.amount}</b> <button onClick={() => { setEditId(e._id); setDesc(e.description); setAmount(e.amount); setPaidBy(e.paidBy); }} style={{ border: "none", background: "#dbeafe", padding: "6px 10px", borderRadius: 8 }}>✏️</button> <button onClick={async () => { await fetch(`${API}/groups/${selectedGroup._id}/expenses/${e._id}`, { method: "DELETE", headers: authHeader() }); loadExpenses(selectedGroup._id); }} style={{ border: "none", background: "#fee2e2", padding: "6px 10px", borderRadius: 8 }}>🗑️</button></div>
+              <div><b>₹{e.amount}</b> <button onClick={() => { setEditId(e._id); setDesc(e.description); setAmount(e.amount); setPaidBy(e.paidBy); }} style={{ border: "none", background: "#dbeafe", padding: "6px 10px", borderRadius: 8 }}>✏️</button> <button onClick={async () => { const r = await fetch(`${API}/groups/${selectedGroup._id}/expenses/${e._id}`, { method: "DELETE", headers: authHeader() }); if (r.status === 401) return logout(); loadExpenses(selectedGroup._id); }} style={{ border: "none", background: "#fee2e2", padding: "6px 10px", borderRadius: 8 }}>🗑️</button></div>
             </div>
           ))}
         </div>

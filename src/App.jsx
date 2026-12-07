@@ -2,6 +2,29 @@ import { useState, useEffect } from "react";
 const API = "https://spliteasy-ramkumar.onrender.com/api";
 const authHeader = () => ({ "Content-Type": "application/json", Authorization: "Bearer " + localStorage.getItem("token") });
 
+function calcLocal(members, expenses) {
+  const paid = {}; members.forEach(m => paid[m] = 0);
+  let total = 0;
+  expenses.forEach(e => { const amt = Number(e.amount) || 0; total += amt; if (paid[e.paidBy] !== undefined) paid[e.paidBy] += amt; });
+  if (total === 0 || members.length === 0) return { total: 0, share: 0, payments: [] };
+  const share = Math.round((total / members.length) * 100) / 100;
+  let balances = members.map(name => ({ name, balance: Math.round((paid[name] - share) * 100) / 100 }));
+  let debtors = balances.filter(b => b.balance < -0.01).sort((a,b) => a.balance - b.balance);
+  let creditors = balances.filter(b => b.balance > 0.01).sort((a,b) => b.balance - a.balance);
+  let payments = []; let i = 0, j = 0;
+  while (i < debtors.length && j < creditors.length) {
+    let d = debtors[i], c = creditors[j];
+    let amt = Math.round(Math.min(-d.balance, c.balance) * 100) / 100;
+    if (amt < 0.01) break;
+    payments.push({ fromName: d.name, toName: c.name, amount: amt });
+    d.balance = Math.round((d.balance + amt) * 100) / 100;
+    c.balance = Math.round((c.balance - amt) * 100) / 100;
+    if (Math.abs(d.balance) < 0.01) i++;
+    if (Math.abs(c.balance) < 0.01) j++;
+  }
+  return { total, share, payments };
+}
+
 function App() {
   const [user, setUser] = useState(null);
   const [email, setEmail] = useState("");
@@ -18,14 +41,15 @@ function App() {
   const [amount, setAmount] = useState("");
   const [paidBy, setPaidBy] = useState("");
   const [editId, setEditId] = useState(null);
+  const [settle, setSettle] = useState(null);
 
-  // PDF: 401 pe auto logout
   const logout = () => {
     localStorage.removeItem("token");
     setUser(null);
     setSelectedGroup(null);
     setGroups([]);
     setExpenses([]);
+    setSettle(null);
   };
 
   const loadGroups = async () => {
@@ -33,10 +57,22 @@ function App() {
     if (res.status === 401) return logout();
     if (res.ok) setGroups(await res.json());
   };
-  const loadExpenses = async (gid) => {
+
+  const loadExpenses = async (gid, membersList) => {
     const res = await fetch(`${API}/groups/${gid}/expenses`, { headers: authHeader() });
     if (res.status === 401) return logout();
-    if (res.ok) setExpenses(await res.json());
+    if (res.ok) {
+      const data = await res.json();
+      setExpenses(data);
+      // PEHLE LOCAL SE TURANT DIKHA DO - BACKEND KA WAIT MAT KARO
+      const mem = membersList || selectedGroup?.members || [];
+      if (mem.length > 0) setSettle(calcLocal(mem, data));
+      // PHIR BACKEND SE TRY KARO, AGAR AAYA TO UPDATE KAR DO
+      try {
+        const s = await fetch(`${API}/groups/${gid}/settlements`, { headers: authHeader() });
+        if (s.ok) setSettle(await s.json());
+      } catch {}
+    }
   };
 
   useEffect(() => {
@@ -67,7 +103,7 @@ function App() {
     setGroupName(""); setMembers([]); loadGroups();
   };
 
-  const openGroup = (g) => { setSelectedGroup(g); setPaidBy(g.members[0]); loadExpenses(g._id); };
+  const openGroup = (g) => { setSelectedGroup(g); setPaidBy(g.members[0]); setSettle(calcLocal(g.members, [])); loadExpenses(g._id, g.members); };
 
   const addExpense = async () => {
     const url = editId ? `${API}/groups/${selectedGroup._id}/expenses/${editId}` : `${API}/groups/${selectedGroup._id}/expenses`;
@@ -75,7 +111,7 @@ function App() {
     if (res.status === 401) return logout();
     const data = await res.json();
     if (!res.ok) return alert(data.message);
-    setDesc(""); setAmount(""); setEditId(null); loadExpenses(selectedGroup._id);
+    setDesc(""); setAmount(""); setEditId(null); loadExpenses(selectedGroup._id, selectedGroup.members);
   };
 
   if (!user) return (
@@ -154,11 +190,11 @@ function App() {
           {expenses.map(e => (
             <div key={e._id} style={{ display: "flex", justifyContent: "space-between", padding: 12, background: "#f9fafb", borderRadius: 12, marginBottom: 8 }}>
               <div><b>{e.description}</b><div style={{ fontSize: 13, color: "#888" }}>{e.paidBy} ne diya</div></div>
-              <div><b>₹{e.amount}</b> <button onClick={() => { setEditId(e._id); setDesc(e.description); setAmount(e.amount); setPaidBy(e.paidBy); }} style={{ border: "none", background: "#dbeafe", padding: "6px 10px", borderRadius: 8 }}>✏️</button> <button onClick={async () => { const r = await fetch(`${API}/groups/${selectedGroup._id}/expenses/${e._id}`, { method: "DELETE", headers: authHeader() }); if (r.status === 401) return logout(); loadExpenses(selectedGroup._id); }} style={{ border: "none", background: "#fee2e2", padding: "6px 10px", borderRadius: 8 }}>🗑️</button></div>
+              <div><b>₹{e.amount}</b> <button onClick={() => { setEditId(e._id); setDesc(e.description); setAmount(e.amount); setPaidBy(e.paidBy); }} style={{ border: "none", background: "#dbeafe", padding: "6px 10px", borderRadius: 8 }}>✏️</button> <button onClick={async () => { const r = await fetch(`${API}/groups/${selectedGroup._id}/expenses/${e._id}`, { method: "DELETE", headers: authHeader() }); if (r.status === 401) return logout(); loadExpenses(selectedGroup._id, selectedGroup.members); }} style={{ border: "none", background: "#fee2e2", padding: "6px 10px", borderRadius: 8 }}>🗑️</button></div>
             </div>
           ))}
         </div>
-        <div style={{ background: "white", borderRadius: 20, padding: 20 }}>
+        <div style={{ background: "white", borderRadius: 20, padding: 20, marginBottom: 20 }}>
           <h3>⚖️ Hisab</h3>
           {balances.map(b => (
             <div key={b.name} style={{ display: "flex", justifyContent: "space-between", padding: 12, background: b.balance >= 0 ? "#f0fdf4" : "#fef2f2", borderRadius: 12, marginBottom: 8 }}>
@@ -166,6 +202,24 @@ function App() {
               <span style={{ color: b.balance >= 0 ? "#16a34a" : "#dc2626", fontWeight: 800 }}>{b.balance === 0 ? "Barabar ✅" : b.balance > 0 ? `+ ₹${b.balance.toFixed(0)} Milega` : `- ₹${Math.abs(b.balance).toFixed(0)} Dena hai`}</span>
             </div>
           ))}
+        </div>
+        <div style={{ background: "#fffbeb", border: "2px solid #f59e0b", borderRadius: 20, padding: 20 }}>
+          <h3>💰 Settle Up</h3>
+          {!settle && <p>Loading...</p>}
+          {settle && (
+            <>
+              <p style={{ fontSize: 13, color: "#666" }}>Total: ₹{settle.total} | Har ek ka share: ₹{settle.share}</p>
+              {settle.payments.length === 0
+                ? <p style={{ background: "#dcfce7", padding: 12, borderRadius: 12, fontWeight: 700 }}>🎉 All settled! Kisi ko kuch nahi dena hai.</p>
+                : settle.payments.map((p, i) => (
+                  <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: 12, background: "white", borderRadius: 12, marginBottom: 8 }}>
+                    <span><b>{p.fromName}</b> pays <b>{p.toName}</b></span>
+                    <b style={{ color: "#d97706" }}>₹{p.amount}</b>
+                  </div>
+                ))
+              }
+            </>
+          )}
         </div>
       </div>
     </div>

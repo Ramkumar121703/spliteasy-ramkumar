@@ -5,6 +5,36 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 require('dotenv').config();
 
+function calculateSettlements(members, expenses) {
+  const names = members.map(m => typeof m === 'string' ? m : m.name);
+  const paid = {};
+  names.forEach(n => paid[n] = 0);
+  let total = 0;
+  expenses.forEach(e => {
+    const amt = Number(e.amount) || 0;
+    total += amt;
+    const payer = typeof e.paidBy === 'string' ? e.paidBy : e.paidBy?.name;
+    if (paid[payer] !== undefined) paid[payer] += amt;
+  });
+  if (total === 0 || names.length === 0) return { total: 0, share: 0, balances: [], payments: [] };
+  const share = Math.round((total / names.length) * 100) / 100;
+  let balances = names.map(name => ({ userId: name, name, balance: Math.round((paid[name] - share) * 100) / 100 }));
+  let debtors = balances.filter(b => b.balance < -0.01).sort((a,b) => a.balance - b.balance);
+  let creditors = balances.filter(b => b.balance > 0.01).sort((a,b) => b.balance - a.balance);
+  let payments = []; let i = 0, j = 0;
+  while (i < debtors.length && j < creditors.length) {
+    let d = debtors[i], c = creditors[j];
+    let amt = Math.round(Math.min(-d.balance, c.balance) * 100) / 100;
+    if (amt < 0.01) break;
+    payments.push({ from: d.name, fromName: d.name, to: c.name, toName: c.name, amount: amt });
+    d.balance = Math.round((d.balance + amt) * 100) / 100;
+    c.balance = Math.round((c.balance - amt) * 100) / 100;
+    if (Math.abs(d.balance) < 0.01) i++;
+    if (Math.abs(c.balance) < 0.01) j++;
+  }
+  return { total, share, balances, payments };
+}
+
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -39,6 +69,9 @@ const auth = (req, res, next) => {
   try { req.user = jwt.verify(token, process.env.JWT_SECRET); next(); }
   catch { return res.status(401).json({ message: "Token kharab hai" }); }
 };
+
+app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+app.get('/', (req, res) => res.json({ message: 'SplitEasy API running' }));
 
 app.post('/api/auth/register', async (req, res) => {
   const { name, email, password } = req.body;
@@ -114,6 +147,17 @@ app.delete('/api/groups/:id/expenses/:expenseId', auth, async (req, res) => {
   if (!g) return res.status(404).json({ message: "Group nahi mila" });
   await Expense.findOneAndDelete({ _id: req.params.expenseId, group: g._id });
   res.json({ ok: true });
+});
+
+app.get('/api/groups/:id/settlements', auth, async (req, res) => {
+  try {
+    const g = await Group.findOne({ _id: req.params.id, owner: req.user.id });
+    if (!g) return res.status(404).json({ message: "Group nahi mila" });
+    const expenses = await Expense.find({ group: g._id });
+    res.json(calculateSettlements(g.members, expenses));
+  } catch (e) {
+    res.status(500).json({ message: "Server error" });
+  }
 });
 
 app.listen(process.env.PORT || 5000, () => console.log('Server running on ' + (process.env.PORT || 5000)));

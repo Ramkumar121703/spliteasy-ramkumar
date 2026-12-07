@@ -1,12 +1,9 @@
+require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
-app.use(cors({
-  origin: true,
-  credentials: true
-}));
+const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-require('dotenv').config();
 
 function calculateSettlements(members, expenses) {
   const names = members.map(m => typeof m === 'string' ? m : m.name);
@@ -167,3 +164,5 @@ app.get('/api/groups/:id/settlements', auth, async (req, res) => {
 });
 
 app.listen(process.env.PORT || 5000, () => console.log('Server running on ' + (process.env.PORT || 5000)));
+
+module.exports = { calculateSettlements };

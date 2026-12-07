@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-const API = "https://spliteasy-ramkumar.onrender.com/api";
+const API = "https://spliteasy-backend-ram.onrender.com/api";
+
 const authHeader = () => ({ "Content-Type": "application/json", Authorization: "Bearer " + localStorage.getItem("token") });
 
 function calcLocal(members, expenses) {
